@@ -1,0 +1,35 @@
+{
+  "functions": [
+    {
+      "source": "functions",
+      "codebase": "default",
+      "ignore": [
+        "node_modules",
+        ".git",
+        "firebase-debug.log",
+        "firebase-debug.*.log",
+        "*.local"
+      ]
+    }
+  ],
+  "flutter": {
+    "platforms": {
+      "android": {
+        "default": {
+          "projectId": "athleteiq-app-b829f",
+          "appId": "1:290210214000:android:a9afb29158150da46844b5",
+          "fileOutput": "android/app/google-services.json"
+        }
+      },
+      "dart": {
+        "lib/firebase_options.dart": {
+          "projectId": "athleteiq-app-b829f",
+          "configurations": {
+            "android": "1:290210214000:android:a9afb29158150da46844b5",
+            "web": "1:290210214000:web:cc923d0f059c40526844b5"
+          }
+        }
+      }
+    }
+  }
+}
