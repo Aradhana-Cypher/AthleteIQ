@@ -12,6 +12,7 @@ import '../performance/performance_analysis_screen.dart';
 import '../training/training_plan_screen.dart';
 import '../ai_coach/ai_coach_screen.dart';
 import '../profile/profile_screen.dart';
+import '../profile/profile_setup_screen.dart';
 import '../recommendation/sport_recommendation_screen.dart';
 
 class DashboardScreen extends StatefulWidget {
@@ -63,6 +64,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
       bottomNavigationBar: BottomNavigationBar(
         currentIndex: _currentIndex,
         onTap: (index) => setState(() => _currentIndex = index),
+        selectedFontSize: 12,
+        unselectedFontSize: 11,
         items: const [
           BottomNavigationBarItem(icon: Icon(Icons.home_rounded), label: 'Home'),
           BottomNavigationBarItem(icon: Icon(Icons.fitness_center_rounded), label: 'Assess'),
@@ -101,28 +104,34 @@ class _HomeTab extends StatelessWidget {
           // Header Bar
           Row(
             children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Hello, ${profile?.name ?? "Athlete"} 👋',
-                    style: const TextStyle(
-                      fontSize: 24,
-                      fontWeight: FontWeight.bold,
-                      color: AppColors.textPrimary,
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Hello, ${profile?.name ?? "Athlete"} 👋',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 24,
+                        fontWeight: FontWeight.bold,
+                        color: AppColors.textPrimary,
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    '${profile?.preferredSport ?? "General Sports"} • ${profile?.fitnessLevel ?? "Intermediate"}',
-                    style: const TextStyle(
-                      fontSize: 13,
-                      color: AppColors.textSecondary,
+                    const SizedBox(height: 2),
+                    Text(
+                      '${profile?.preferredSport ?? "General Sports"} • ${profile?.fitnessLevel ?? "Intermediate"}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 13,
+                        color: AppColors.textSecondary,
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-              const Spacer(),
+              const SizedBox(width: 12),
               GestureDetector(
                 onTap: () {
                   Navigator.of(context).push(
@@ -146,7 +155,122 @@ class _HomeTab extends StatelessWidget {
             ],
           ),
 
-          const SizedBox(height: 24),
+          const SizedBox(height: 20),
+
+          // Profile State Banner: Loading, Cloud Sync Error, or Initial Setup Needed
+          if (authService.isProfileLoading) ...[
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              margin: const EdgeInsets.only(bottom: 16),
+              decoration: BoxDecoration(
+                color: AppColors.surface,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: AppColors.surfaceLight),
+              ),
+              child: const Row(
+                children: [
+                  SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      valueColor: AlwaysStoppedAnimation<Color>(AppColors.primary),
+                    ),
+                  ),
+                  SizedBox(width: 10),
+                  Text(
+                    'Syncing athlete profile with cloud...',
+                    style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                  ),
+                ],
+              ),
+            ),
+          ] else if (authService.profileError != null) ...[
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              margin: const EdgeInsets.only(bottom: 16),
+              decoration: BoxDecoration(
+                color: AppColors.danger.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: AppColors.danger.withValues(alpha: 0.3)),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.cloud_off_rounded, size: 18, color: AppColors.danger),
+                  const SizedBox(width: 10),
+                  const Expanded(
+                    child: Text(
+                      'Could not sync profile with cloud.',
+                      style: TextStyle(fontSize: 12, color: AppColors.textPrimary),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () => authService.refreshProfile(),
+                    child: const Text(
+                      'RETRY',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                        color: AppColors.danger,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ] else if (profile == null &&
+              authService.firebaseUser != null &&
+              !authService.isDemoMode) ...[
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              margin: const EdgeInsets.only(bottom: 16),
+              decoration: BoxDecoration(
+                color: AppColors.primary.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: AppColors.primary.withValues(alpha: 0.4)),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.app_registration_rounded, size: 22, color: AppColors.primary),
+                  const SizedBox(width: 12),
+                  const Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Profile Setup Required',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.bold,
+                            color: AppColors.textPrimary,
+                          ),
+                        ),
+                        SizedBox(height: 2),
+                        Text(
+                          'Set your sport, age, and goals to unlock tailored scoring.',
+                          style: TextStyle(fontSize: 11, color: AppColors.textSecondary),
+                        ),
+                      ],
+                    ),
+                  ),
+                  ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.primary,
+                      foregroundColor: Colors.black,
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                    ),
+                    onPressed: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute(builder: (_) => const ProfileSetupScreen()),
+                      );
+                    },
+                    child: const Text('SETUP'),
+                  ),
+                ],
+              ),
+            ),
+          ],
 
           // Main Card: Score or First Assessment Prompt
           CustomCard(
@@ -252,25 +376,42 @@ class _HomeTab extends StatelessWidget {
           const SizedBox(height: 20),
 
           // Primary CTA Quick Actions
-          Row(
-            children: [
-              Expanded(
-                child: CustomButton(
-                  text: 'ASSESS NOW',
-                  icon: Icons.bolt_rounded,
-                  onPressed: onStartAssessment,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: CustomButton(
-                  text: 'ASK AI COACH',
-                  icon: Icons.smart_toy_rounded,
-                  isOutlined: true,
-                  onPressed: onAskAICoach,
-                ),
-              ),
-            ],
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final isVeryNarrow = constraints.maxWidth < 340;
+              return Row(
+                children: [
+                  Expanded(
+                    child: CustomButton(
+                      text: 'ASSESS NOW',
+                      icon: Icons.bolt_rounded,
+                      fontSize: isVeryNarrow ? 13 : 14,
+                      iconSize: isVeryNarrow ? 18 : 20,
+                      padding: EdgeInsets.symmetric(
+                        horizontal: isVeryNarrow ? 8 : 12,
+                        vertical: 14,
+                      ),
+                      onPressed: onStartAssessment,
+                    ),
+                  ),
+                  SizedBox(width: isVeryNarrow ? 8 : 12),
+                  Expanded(
+                    child: CustomButton(
+                      text: 'ASK AI COACH',
+                      icon: Icons.smart_toy_rounded,
+                      isOutlined: true,
+                      fontSize: isVeryNarrow ? 13 : 14,
+                      iconSize: isVeryNarrow ? 18 : 20,
+                      padding: EdgeInsets.symmetric(
+                        horizontal: isVeryNarrow ? 8 : 12,
+                        vertical: 14,
+                      ),
+                      onPressed: onAskAICoach,
+                    ),
+                  ),
+                ],
+              );
+            },
           ),
 
           const SizedBox(height: 24),

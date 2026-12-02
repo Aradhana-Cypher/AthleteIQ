@@ -19,6 +19,7 @@ class ProgressLineChartWidget extends StatefulWidget {
 
 class _ProgressLineChartWidgetState extends State<ProgressLineChartWidget> {
   String _selectedFilter = 'All';
+  String _enduranceSubFilter = 'All';
 
   final List<String> _filterOptions = [
     'All',
@@ -35,12 +36,32 @@ class _ProgressLineChartWidgetState extends State<ProgressLineChartWidget> {
       return const SizedBox.shrink();
     }
 
-    // Filter items based on selected attribute
-    final filteredHistory = _selectedFilter == 'All'
-        ? widget.history
-        : widget.history
-            .where((item) => item.type.toLowerCase() == _selectedFilter.toLowerCase())
-            .toList();
+    // Filter to only eligible assessments for official trend lines
+    final eligibleHistory = widget.history
+        .where((item) => item.isEligibleForOfficialAnalytics)
+        .toList();
+
+    // Filter items based on selected attribute and protocol
+    List<AssessmentResult> filteredHistory;
+    if (_selectedFilter == 'All') {
+      filteredHistory = eligibleHistory;
+    } else if (_selectedFilter == 'Endurance') {
+      filteredHistory = eligibleHistory.where((item) {
+        if (item.type.toLowerCase() != 'endurance') return false;
+        if (_enduranceSubFilter == 'Plank (Core)') {
+          return (item.enduranceProtocol ?? 'plank') == 'plank';
+        }
+        if (_enduranceSubFilter == 'Cooper (Aerobic)') {
+          return item.enduranceProtocol == 'cooper';
+        }
+        return true;
+      }).toList();
+    } else {
+      filteredHistory = eligibleHistory
+          .where((item) =>
+              item.type.toLowerCase() == _selectedFilter.toLowerCase())
+          .toList();
+    }
 
     // Sort chronologically (oldest first for left-to-right chart progression)
     final sortedHistory = List<AssessmentResult>.from(filteredHistory)
@@ -85,7 +106,8 @@ class _ProgressLineChartWidgetState extends State<ProgressLineChartWidget> {
                       filter,
                       style: TextStyle(
                         fontSize: 12,
-                        fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                        fontWeight:
+                            isSelected ? FontWeight.bold : FontWeight.normal,
                         color: isSelected ? Colors.black : AppColors.textPrimary,
                       ),
                     ),
@@ -94,7 +116,8 @@ class _ProgressLineChartWidgetState extends State<ProgressLineChartWidget> {
                     backgroundColor: AppColors.surfaceLight,
                     checkmarkColor: Colors.black,
                     showCheckmark: false,
-                    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
                     onSelected: (selected) {
                       if (selected) {
                         setState(() {
@@ -108,6 +131,20 @@ class _ProgressLineChartWidgetState extends State<ProgressLineChartWidget> {
             ),
           ),
 
+          // Endurance Protocol Sub-Filter (when Endurance is selected)
+          if (_selectedFilter == 'Endurance') ...[
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                _buildSubFilterChip('All Endurance', 'All'),
+                const SizedBox(width: 6),
+                _buildSubFilterChip('Plank (Core)', 'Plank (Core)'),
+                const SizedBox(width: 6),
+                _buildSubFilterChip('Cooper (Aerobic)', 'Cooper (Aerobic)'),
+              ],
+            ),
+          ],
+
           const SizedBox(height: 20),
 
           // Chart Display
@@ -118,6 +155,33 @@ class _ProgressLineChartWidgetState extends State<ProgressLineChartWidget> {
           else
             _buildMultiPointLineChart(sortedHistory),
         ],
+      ),
+    );
+  }
+
+  Widget _buildSubFilterChip(String label, String value) {
+    final isSelected = _enduranceSubFilter == value;
+    return GestureDetector(
+      onTap: () => setState(() => _enduranceSubFilter = value),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        decoration: BoxDecoration(
+          color: isSelected
+              ? AppColors.danger.withValues(alpha: 0.2)
+              : AppColors.surfaceLight,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: isSelected ? AppColors.danger : AppColors.surfaceLight,
+          ),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 11,
+            fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+            color: isSelected ? AppColors.danger : AppColors.textSecondary,
+          ),
+        ),
       ),
     );
   }
@@ -237,7 +301,7 @@ class _ProgressLineChartWidgetState extends State<ProgressLineChartWidget> {
               Icon(Icons.stars_rounded, color: color, size: 18),
               const SizedBox(width: 8),
               Text(
-                'Baseline Score Recorded: ${singleItem.normalizedScore.round()} (${singleItem.type})',
+                'Baseline: ${singleItem.normalizedScore.round()} pts • ${singleItem.type}${singleItem.type == "Endurance" ? (singleItem.enduranceProtocol == "cooper" ? " (Cooper Run)" : " (Plank Hold)") : ""} (${singleItem.rawMetric} ${singleItem.metricUnit})',
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.bold,
@@ -317,8 +381,14 @@ class _ProgressLineChartWidgetState extends State<ProgressLineChartWidget> {
               getTooltipItems: (touchedSpots) {
                 return touchedSpots.map((spot) {
                   final item = items[spot.spotIndex];
+                  final protocolTag = item.type == 'Endurance'
+                      ? (item.enduranceProtocol == 'cooper'
+                          ? ' (Cooper Run)'
+                          : ' (Plank Hold)')
+                      : '';
+
                   return LineTooltipItem(
-                    '${item.type}: ${item.normalizedScore.round()}\n',
+                    '${item.type}$protocolTag: ${item.normalizedScore.round()} pts\n',
                     const TextStyle(
                       color: AppColors.textPrimary,
                       fontWeight: FontWeight.bold,
@@ -326,7 +396,8 @@ class _ProgressLineChartWidgetState extends State<ProgressLineChartWidget> {
                     ),
                     children: [
                       TextSpan(
-                        text: DateFormat('MMM d, h:mm a').format(item.timestamp),
+                        text:
+                            '${item.rawMetric} ${item.metricUnit} • ${DateFormat('MMM d, h:mm a').format(item.timestamp)}',
                         style: const TextStyle(
                           color: AppColors.textMuted,
                           fontSize: 10,

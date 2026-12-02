@@ -58,3 +58,17 @@ ui-debug.log
 # Node.js dependencies
 node_modules/
 functions/node_modules/
+
+# Android generated Kotlin cache
+**/.kotlin/
+
+# Additional private credentials
+*firebase-adminsdk*.json
+*.pem
+*.key
+
+# Firebase local configuration
+.firebase/
+
+# Generated test output
+rules-tests/test-output.txt

@@ -3,7 +3,6 @@ import 'package:provider/provider.dart';
 import '../../app/theme/app_colors.dart';
 import '../../core/constants/app_constants.dart';
 import '../../core/services/auth_service.dart';
-import '../../models/athlete_profile.dart';
 import '../../shared/widgets/custom_button.dart';
 import '../../shared/widgets/custom_card.dart';
 import '../dashboard/dashboard_screen.dart';
@@ -26,11 +25,18 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
   String _selectedSport = AppConstants.supportedSports.first;
   String _selectedFitnessLevel = AppConstants.fitnessLevels[1]; // Intermediate
   String _selectedGoal = AppConstants.athleticGoals.first;
+  bool _isSaving = false;
 
   @override
   void initState() {
     super.initState();
-    final profile = Provider.of<AuthService>(context, listen: false).currentProfile;
+    final authService = Provider.of<AuthService>(
+      context,
+      listen: false,
+    );
+    final profile = authService.currentProfile;
+    final user = authService.firebaseUser;
+
     if (profile != null) {
       _nameController.text = profile.name;
       _ageController.text = profile.age.toString();
@@ -40,6 +46,8 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
       _selectedSport = profile.preferredSport;
       _selectedFitnessLevel = profile.fitnessLevel;
       _selectedGoal = profile.athleticGoal;
+    } else if (user?.displayName != null && user!.displayName!.isNotEmpty) {
+      _nameController.text = user.displayName!;
     }
   }
 
@@ -53,14 +61,25 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
   }
 
   void _saveProfile() async {
-    if (!_formKey.currentState!.validate()) return;
+    if (!_formKey.currentState!.validate() || _isSaving) return;
 
     final authService = Provider.of<AuthService>(context, listen: false);
-    final current = authService.currentProfile;
+    final effectiveUid = authService.effectiveUserId;
 
-    final updated = AthleteProfile(
-      id: current?.id ?? 'athlete_001',
-      email: current?.email ?? 'athlete@domain.com',
+    if (effectiveUid == null || effectiveUid.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'User session is not authenticated. Please log in or enter Demo Mode.',
+          ),
+        ),
+      );
+      return;
+    }
+
+    setState(() => _isSaving = true);
+
+    final success = await authService.saveOrUpdateProfile(
       name: _nameController.text.trim(),
       age: int.tryParse(_ageController.text) ?? 21,
       gender: _selectedGender,
@@ -69,16 +88,29 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
       preferredSport: _selectedSport,
       fitnessLevel: _selectedFitnessLevel,
       athleticGoal: _selectedGoal,
-      createdAt: current?.createdAt ?? DateTime.now(),
-      overallScore: current?.overallScore ?? 0.0,
-      attributeScores: current?.attributeScores,
     );
 
-    await authService.updateProfile(updated);
+    if (!mounted) return;
 
-    if (mounted) {
+    if (success) {
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(builder: (_) => const DashboardScreen()),
+      );
+    } else {
+      setState(() => _isSaving = false);
+      final errorMsg = authService.errorMessage ??
+          authService.profileError ??
+          'Could not save profile. Please check your connection and tap SAVE again.';
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(errorMsg),
+          backgroundColor: AppColors.danger,
+          action: SnackBarAction(
+            label: 'RETRY',
+            textColor: Colors.white,
+            onPressed: _saveProfile,
+          ),
+        ),
       );
     }
   }
@@ -87,9 +119,7 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppColors.background,
-      appBar: AppBar(
-        title: const Text('Athlete Profile Setup'),
-      ),
+      appBar: AppBar(title: const Text('Athlete Profile Setup')),
       body: SafeArea(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(24.0),
@@ -124,14 +154,20 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                       // Full Name
                       const Text(
                         'Full Name',
-                        style: TextStyle(fontWeight: FontWeight.w600, color: AppColors.textPrimary),
+                        style: TextStyle(
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.textPrimary,
+                        ),
                       ),
                       const SizedBox(height: 8),
                       TextFormField(
                         controller: _nameController,
                         style: const TextStyle(color: AppColors.textPrimary),
-                        decoration: const InputDecoration(hintText: 'Athlete Name'),
-                        validator: (val) => val == null || val.isEmpty ? 'Required' : null,
+                        decoration: const InputDecoration(
+                          hintText: 'Athlete Name',
+                        ),
+                        validator: (val) =>
+                            val == null || val.isEmpty ? 'Required' : null,
                       ),
 
                       const SizedBox(height: 20),
@@ -143,13 +179,23 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                const Text('Age', style: TextStyle(fontWeight: FontWeight.w600, color: AppColors.textPrimary)),
+                                const Text(
+                                  'Age',
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w600,
+                                    color: AppColors.textPrimary,
+                                  ),
+                                ),
                                 const SizedBox(height: 8),
                                 TextFormField(
                                   controller: _ageController,
                                   keyboardType: TextInputType.number,
-                                  style: const TextStyle(color: AppColors.textPrimary),
-                                  decoration: const InputDecoration(hintText: '21'),
+                                  style: const TextStyle(
+                                    color: AppColors.textPrimary,
+                                  ),
+                                  decoration: const InputDecoration(
+                                    hintText: '21',
+                                  ),
                                 ),
                               ],
                             ),
@@ -159,13 +205,23 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                const Text('Height (cm)', style: TextStyle(fontWeight: FontWeight.w600, color: AppColors.textPrimary)),
+                                const Text(
+                                  'Height (cm)',
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w600,
+                                    color: AppColors.textPrimary,
+                                  ),
+                                ),
                                 const SizedBox(height: 8),
                                 TextFormField(
                                   controller: _heightController,
                                   keyboardType: TextInputType.number,
-                                  style: const TextStyle(color: AppColors.textPrimary),
-                                  decoration: const InputDecoration(hintText: '178'),
+                                  style: const TextStyle(
+                                    color: AppColors.textPrimary,
+                                  ),
+                                  decoration: const InputDecoration(
+                                    hintText: '178',
+                                  ),
                                 ),
                               ],
                             ),
@@ -175,13 +231,23 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                const Text('Weight (kg)', style: TextStyle(fontWeight: FontWeight.w600, color: AppColors.textPrimary)),
+                                const Text(
+                                  'Weight (kg)',
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w600,
+                                    color: AppColors.textPrimary,
+                                  ),
+                                ),
                                 const SizedBox(height: 8),
                                 TextFormField(
                                   controller: _weightController,
                                   keyboardType: TextInputType.number,
-                                  style: const TextStyle(color: AppColors.textPrimary),
-                                  decoration: const InputDecoration(hintText: '72'),
+                                  style: const TextStyle(
+                                    color: AppColors.textPrimary,
+                                  ),
+                                  decoration: const InputDecoration(
+                                    hintText: '72',
+                                  ),
                                 ),
                               ],
                             ),
@@ -194,7 +260,10 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                       // Gender Selection
                       const Text(
                         'Gender',
-                        style: TextStyle(fontWeight: FontWeight.w600, color: AppColors.textPrimary),
+                        style: TextStyle(
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.textPrimary,
+                        ),
                       ),
                       const SizedBox(height: 8),
                       DropdownButtonFormField<String>(
@@ -203,10 +272,14 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                         style: const TextStyle(color: AppColors.textPrimary),
                         decoration: const InputDecoration(),
                         items: ['Male', 'Female', 'Other']
-                            .map((g) => DropdownMenuItem(value: g, child: Text(g)))
+                            .map(
+                              (g) => DropdownMenuItem(value: g, child: Text(g)),
+                            )
                             .toList(),
                         onChanged: (val) {
-                          if (val != null) setState(() => _selectedGender = val);
+                          if (val != null) {
+                            setState(() => _selectedGender = val);
+                          }
                         },
                       ),
 
@@ -215,7 +288,10 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                       // Preferred Sport Dropdown
                       const Text(
                         'Preferred Sport',
-                        style: TextStyle(fontWeight: FontWeight.w600, color: AppColors.textPrimary),
+                        style: TextStyle(
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.textPrimary,
+                        ),
                       ),
                       const SizedBox(height: 8),
                       DropdownButtonFormField<String>(
@@ -224,7 +300,9 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                         style: const TextStyle(color: AppColors.textPrimary),
                         decoration: const InputDecoration(),
                         items: AppConstants.supportedSports
-                            .map((s) => DropdownMenuItem(value: s, child: Text(s)))
+                            .map(
+                              (s) => DropdownMenuItem(value: s, child: Text(s)),
+                            )
                             .toList(),
                         onChanged: (val) {
                           if (val != null) setState(() => _selectedSport = val);
@@ -236,7 +314,10 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                       // Fitness Level Selection
                       const Text(
                         'Fitness Level',
-                        style: TextStyle(fontWeight: FontWeight.w600, color: AppColors.textPrimary),
+                        style: TextStyle(
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.textPrimary,
+                        ),
                       ),
                       const SizedBox(height: 8),
                       DropdownButtonFormField<String>(
@@ -245,10 +326,17 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                         style: const TextStyle(color: AppColors.textPrimary),
                         decoration: const InputDecoration(),
                         items: AppConstants.fitnessLevels
-                            .map((lvl) => DropdownMenuItem(value: lvl, child: Text(lvl)))
+                            .map(
+                              (lvl) => DropdownMenuItem(
+                                value: lvl,
+                                child: Text(lvl),
+                              ),
+                            )
                             .toList(),
                         onChanged: (val) {
-                          if (val != null) setState(() => _selectedFitnessLevel = val);
+                          if (val != null) {
+                            setState(() => _selectedFitnessLevel = val);
+                          }
                         },
                       ),
 
@@ -257,7 +345,10 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                       // Primary Athletic Goal
                       const Text(
                         'Primary Athletic Goal',
-                        style: TextStyle(fontWeight: FontWeight.w600, color: AppColors.textPrimary),
+                        style: TextStyle(
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.textPrimary,
+                        ),
                       ),
                       const SizedBox(height: 8),
                       DropdownButtonFormField<String>(
@@ -266,7 +357,9 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                         style: const TextStyle(color: AppColors.textPrimary),
                         decoration: const InputDecoration(),
                         items: AppConstants.athleticGoals
-                            .map((g) => DropdownMenuItem(value: g, child: Text(g)))
+                            .map(
+                              (g) => DropdownMenuItem(value: g, child: Text(g)),
+                            )
                             .toList(),
                         onChanged: (val) {
                           if (val != null) setState(() => _selectedGoal = val);
@@ -281,6 +374,7 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                 CustomButton(
                   text: 'COMPLETE SETUP & GO TO DASHBOARD',
                   onPressed: _saveProfile,
+                  isLoading: _isSaving,
                   icon: Icons.check_circle_rounded,
                 ),
               ],

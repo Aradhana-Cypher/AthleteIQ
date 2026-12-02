@@ -4,12 +4,20 @@ import 'package:provider/provider.dart';
 import '../../app/theme/app_colors.dart';
 import '../../core/constants/app_constants.dart';
 import '../../core/services/auth_service.dart';
+import '../../core/services/cache_service.dart';
 import '../onboarding/onboarding_screen.dart';
 import '../dashboard/dashboard_screen.dart';
 import '../auth/firebase_config_screen.dart';
+import '../auth/login_screen.dart';
+import '../profile/profile_setup_screen.dart';
 
 class SplashScreen extends StatefulWidget {
-  const SplashScreen({super.key});
+  final Duration minDisplayDuration;
+
+  const SplashScreen({
+    super.key,
+    this.minDisplayDuration = const Duration(milliseconds: 1000),
+  });
 
   @override
   State<SplashScreen> createState() => _SplashScreenState();
@@ -23,19 +31,63 @@ class _SplashScreenState extends State<SplashScreen> {
   }
 
   void _navigateToNext() async {
-    await Future.delayed(const Duration(milliseconds: 2400));
-    if (!mounted) return;
-
     final authService = Provider.of<AuthService>(context, listen: false);
+
+    // Concurrently wait for the branding animation and the initial authentication state resolution
+    final waitTasks = <Future<dynamic>>[
+      authService.initialAuthReady.timeout(
+        const Duration(seconds: 5),
+        onTimeout: () {
+          debugPrint('[SplashScreen] Auth resolution timed out, continuing with current state.');
+        },
+      ),
+    ];
+
+    if (widget.minDisplayDuration > Duration.zero) {
+      waitTasks.add(Future.delayed(widget.minDisplayDuration));
+    }
+
+    await Future.wait(waitTasks);
+    if (!mounted) return;
 
     if (authService.configStatus == FirebaseConfigStatus.unconfigured) {
       // Show explicit Firebase Config Screen if unconfigured
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(builder: (_) => const FirebaseConfigScreen()),
       );
-    } else if (authService.isAuthenticated) {
+      return;
+    }
+
+    if (authService.isAuthenticated) {
+      if (authService.isDemoMode) {
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(builder: (_) => const DashboardScreen()),
+        );
+        return;
+      }
+
+      // Live authenticated Firebase user
+      if (authService.currentProfile == null && authService.profileError == null) {
+        // Authenticated user needs initial profile setup
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(builder: (_) => const ProfileSetupScreen()),
+        );
+      } else {
+        // Authenticated user with existing profile (or offline fallback)
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(builder: (_) => const DashboardScreen()),
+        );
+      }
+      return;
+    }
+
+    // Unauthenticated: check onboarding status
+    final hasCompletedOnboarding = await CacheService.isOnboardingCompleted();
+    if (!mounted) return;
+
+    if (hasCompletedOnboarding) {
       Navigator.of(context).pushReplacement(
-        MaterialPageRoute(builder: (_) => const DashboardScreen()),
+        MaterialPageRoute(builder: (_) => const LoginScreen()),
       );
     } else {
       Navigator.of(context).pushReplacement(

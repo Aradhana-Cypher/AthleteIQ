@@ -18,12 +18,17 @@ class AssessmentComparisonWidget extends StatelessWidget {
       return _buildEmptyState();
     }
 
-    // Sort chronologically (oldest to newest)
-    final sortedHistory = List<AssessmentResult>.from(history)
-      ..sort((a, b) => a.timestamp.compareTo(b.timestamp));
+    // Filter to only eligible assessments for official comparison and sort chronologically (oldest to newest)
+    final eligibleHistory = List<AssessmentResult>.from(
+      history.where((item) => item.isEligibleForOfficialAnalytics),
+    )..sort((a, b) => a.timestamp.compareTo(b.timestamp));
 
-    if (sortedHistory.length < 2) {
-      return _buildSingleAssessmentState(sortedHistory.first);
+    if (eligibleHistory.isEmpty) {
+      return _buildEmptyState();
+    }
+
+    if (eligibleHistory.length < 2) {
+      return _buildSingleAssessmentState(eligibleHistory.first);
     }
 
     // Process metric comparisons for all 5 dimensions
@@ -35,11 +40,75 @@ class AssessmentComparisonWidget extends StatelessWidget {
     int unchangedCount = 0;
 
     for (final dim in dimensions) {
-      final dimHistory = sortedHistory
+      final dimHistory = eligibleHistory
           .where((item) => item.type.toLowerCase() == dim.toLowerCase())
           .toList();
 
-      if (dimHistory.length >= 2) {
+      if (dim.toLowerCase() == 'endurance' && dimHistory.isNotEmpty) {
+        // Enforce like-for-like protocol matching for Endurance (Plank vs Cooper)
+        final latest = dimHistory.last;
+        final latestProtocol = latest.enduranceProtocol ?? 'plank';
+
+        // Find the previous assessment with the identical protocol
+        final matchingPrevious = dimHistory.reversed
+            .skip(1)
+            .where((item) => (item.enduranceProtocol ?? 'plank') == latestProtocol)
+            .firstOrNull;
+
+        final protocolLabel = latestProtocol == 'cooper'
+            ? '12-Min Cooper Run (Aerobic)'
+            : 'Forearm Plank Hold (Core)';
+
+        if (matchingPrevious != null) {
+          final diff = latest.normalizedScore - matchingPrevious.normalizedScore;
+          final pct = matchingPrevious.normalizedScore > 0
+              ? (diff / matchingPrevious.normalizedScore) * 100
+              : 0.0;
+
+          if (diff > 0) {
+            improvedCount++;
+          } else if (diff < 0) {
+            declinedCount++;
+          } else {
+            unchangedCount++;
+          }
+
+          comparisonData.add(
+            _DimensionComparison(
+              dimension: dim,
+              previous: matchingPrevious,
+              latest: latest,
+              scoreDiff: diff,
+              percentChange: pct,
+              hasComparison: true,
+              protocolNote: protocolLabel,
+            ),
+          );
+        } else {
+          // Check if an earlier test exists under a different protocol
+          final otherProtocolTest = dimHistory.reversed.skip(1).firstOrNull;
+          final otherLabel = otherProtocolTest != null
+              ? (otherProtocolTest.enduranceProtocol == 'cooper'
+                  ? 'Cooper Run'
+                  : 'Plank Hold')
+              : null;
+
+          comparisonData.add(
+            _DimensionComparison(
+              dimension: dim,
+              previous: null,
+              latest: latest,
+              scoreDiff: 0,
+              percentChange: 0,
+              hasComparison: false,
+              protocolNote: protocolLabel,
+              crossProtocolNotice: otherLabel != null
+                  ? 'Previous test used a different endurance protocol ($otherLabel). Like-for-like comparison requires two assessments of the same protocol.'
+                  : null,
+            ),
+          );
+        }
+      } else if (dimHistory.length >= 2) {
         final latest = dimHistory.last;
         final previous = dimHistory[dimHistory.length - 2];
 
@@ -91,9 +160,10 @@ class AssessmentComparisonWidget extends StatelessWidget {
       }
     }
 
-    // Determine overall N and N+1 dates from sorted history
-    final latestOverallDate = sortedHistory.last.timestamp;
-    final previousOverallDate = sortedHistory[sortedHistory.length - 2].timestamp;
+    // Determine overall N and N+1 dates from eligible history
+    final latestOverallDate = eligibleHistory.last.timestamp;
+    final previousOverallDate =
+        eligibleHistory[eligibleHistory.length - 2].timestamp;
 
     return CustomCard(
       child: Column(
@@ -332,28 +402,81 @@ class AssessmentComparisonWidget extends StatelessWidget {
           borderRadius: BorderRadius.circular(10),
           border: Border.all(color: AppColors.surfaceLight),
         ),
-        child: Row(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Icon(icon, color: AppColors.textMuted, size: 20),
-            const SizedBox(width: 10),
-            Text(
-              data.dimension,
-              style: const TextStyle(
-                fontWeight: FontWeight.bold,
-                fontSize: 14,
-                color: AppColors.textPrimary,
-              ),
+            Row(
+              children: [
+                Icon(icon, color: AppColors.textMuted, size: 20),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        data.dimension,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 14,
+                          color: AppColors.textPrimary,
+                        ),
+                      ),
+                      if (data.protocolNote != null)
+                        Text(
+                          data.protocolNote!,
+                          style: const TextStyle(
+                            fontSize: 11,
+                            color: AppColors.textSecondary,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                Text(
+                  data.latest != null
+                      ? 'Baseline Recorded (${data.latest!.normalizedScore.round()})'
+                      : 'No Tests Recorded',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: AppColors.textMuted,
+                  ),
+                ),
+              ],
             ),
-            const Spacer(),
-            Text(
-              data.latest != null
-                  ? 'Baseline Recorded (${data.latest!.normalizedScore.round()})'
-                  : 'No Tests Recorded',
-              style: const TextStyle(
-                fontSize: 12,
-                color: AppColors.textMuted,
+            if (data.crossProtocolNotice != null) ...[
+              const SizedBox(height: 8),
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: AppColors.accentGold.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(
+                    color: AppColors.accentGold.withValues(alpha: 0.3),
+                  ),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Icon(
+                      Icons.info_outline_rounded,
+                      color: AppColors.accentGold,
+                      size: 14,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        data.crossProtocolNotice!,
+                        style: const TextStyle(
+                          fontSize: 10,
+                          color: AppColors.textSecondary,
+                          height: 1.3,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
-            ),
+            ],
           ],
         ),
       );
@@ -403,15 +526,30 @@ class AssessmentComparisonWidget extends StatelessWidget {
             children: [
               Icon(icon, color: color, size: 20),
               const SizedBox(width: 8),
-              Text(
-                '${data.dimension} Performance',
-                style: const TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.bold,
-                  color: AppColors.textPrimary,
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${data.dimension} Performance',
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.bold,
+                        color: AppColors.textPrimary,
+                      ),
+                    ),
+                    if (data.protocolNote != null)
+                      Text(
+                        data.protocolNote!,
+                        style: const TextStyle(
+                          fontSize: 11,
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
+                  ],
                 ),
               ),
-              const Spacer(),
+              const SizedBox(width: 8),
 
               // Score Change Pill
               Container(
@@ -715,6 +853,8 @@ class _DimensionComparison {
   final double scoreDiff;
   final double percentChange;
   final bool hasComparison;
+  final String? protocolNote;
+  final String? crossProtocolNotice;
 
   _DimensionComparison({
     required this.dimension,
@@ -723,5 +863,7 @@ class _DimensionComparison {
     required this.scoreDiff,
     required this.percentChange,
     required this.hasComparison,
+    this.protocolNote,
+    this.crossProtocolNotice,
   });
 }

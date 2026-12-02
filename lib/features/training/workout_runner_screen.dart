@@ -178,6 +178,7 @@ class _WorkoutRunnerScreenState extends State<WorkoutRunnerScreen> {
     for (final ex in widget.workout.exercises) {
       ex.completed = true;
     }
+    widget.workout.completedDate = DateTime.now();
 
     setState(() {
       _currentState = WorkoutRunnerState.workoutComplete;

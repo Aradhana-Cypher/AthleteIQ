@@ -29,6 +29,7 @@ class _AICoachScreenState extends State<AICoachScreen> {
   String? _lastFailedPrompt;
   final List<AssessmentResult> _assessmentHistory = [];
   TrainingPlan? _currentPlan;
+  String? _lastEffectiveUserId;
 
   final List<String> _suggestedPrompts = [
     'Analyze my latest performance',
@@ -41,21 +42,41 @@ class _AICoachScreenState extends State<AICoachScreen> {
   @override
   void initState() {
     super.initState();
+    final authService = Provider.of<AuthService>(context, listen: false);
+    _lastEffectiveUserId = authService.effectiveUserId;
     _loadAthleteContext();
     _initDemoMessagesIfNeeded();
   }
 
   void _loadAthleteContext() async {
     final authService = Provider.of<AuthService>(context, listen: false);
-    final user = authService.firebaseUser;
-    if (user != null && !authService.isDemoMode) {
+    final effectiveUid = authService.effectiveUserId;
+    if (authService.isDemoMode) {
+      _assessmentHistory
+        ..clear()
+        ..addAll(authService.demoAssessmentHistory);
+      return;
+    }
+    if (effectiveUid != null && effectiveUid.isNotEmpty) {
       try {
-        final plan = await _firestoreService.getLatestTrainingPlan(user.uid);
-        if (mounted) {
-          setState(() {
-            _currentPlan = plan;
-          });
+        final results = await Future.wait([
+          _firestoreService.getLatestTrainingPlan(effectiveUid),
+          _firestoreService.getAssessmentHistory(effectiveUid).first,
+        ]);
+        if (!mounted) return;
+        // Prevent stale async response from overwriting subsequent user state
+        if (Provider.of<AuthService>(context, listen: false).effectiveUserId !=
+            effectiveUid) {
+          return;
         }
+        final plan = results[0] as TrainingPlan?;
+        final history = results[1] as List<AssessmentResult>;
+        setState(() {
+          _currentPlan = plan;
+          _assessmentHistory
+            ..clear()
+            ..addAll(history);
+        });
       } catch (e) {
         debugPrint('[AICoachScreen] Error loading context: $e');
       }
@@ -64,6 +85,9 @@ class _AICoachScreenState extends State<AICoachScreen> {
 
   void _initDemoMessagesIfNeeded() {
     final authService = Provider.of<AuthService>(context, listen: false);
+    if (authService.isDemoMode) {
+      GeminiConfig.setConnectionStatus(AICoachConnectionStatus.localDemo);
+    }
     if (authService.isDemoMode && _demoMessages.isEmpty) {
       final profile = authService.currentProfile;
       _demoMessages.add(
@@ -86,8 +110,9 @@ class _AICoachScreenState extends State<AICoachScreen> {
     if (trimmed.isEmpty || _isTyping) return;
 
     final authService = Provider.of<AuthService>(context, listen: false);
+    final effectiveUid = authService.effectiveUserId;
     final profile = authService.currentProfile;
-    if (profile == null) return;
+    if (effectiveUid == null || effectiveUid.isEmpty || profile == null) return;
 
     _textController.clear();
     _lastFailedPrompt = null;
@@ -99,7 +124,6 @@ class _AICoachScreenState extends State<AICoachScreen> {
       timestamp: DateTime.now(),
     );
 
-    final userId = profile.id;
     final isDemo = authService.isDemoMode;
 
     if (isDemo) {
@@ -108,7 +132,7 @@ class _AICoachScreenState extends State<AICoachScreen> {
         _isTyping = true;
       });
     } else {
-      await _firestoreService.saveChatMessage(userId, userMsg);
+      await _firestoreService.saveChatMessage(effectiveUid, userMsg);
       setState(() {
         _isTyping = true;
       });
@@ -117,21 +141,29 @@ class _AICoachScreenState extends State<AICoachScreen> {
     _scrollToBottom();
 
     try {
+      final idToken = isDemo ? null : await authService.getFreshIdToken();
       final aiResponse = await AICoachService.getCoachResponse(
         userPrompt: trimmed,
         profile: profile,
         history: _assessmentHistory,
         currentPlan: _currentPlan,
+        firebaseIdToken: idToken,
+        useLocalOnly: isDemo,
       );
 
       if (mounted) {
+        if (Provider.of<AuthService>(context, listen: false).effectiveUserId !=
+            effectiveUid) {
+          return;
+        }
+
         if (isDemo) {
           setState(() {
             _demoMessages.add(aiResponse);
             _isTyping = false;
           });
         } else {
-          await _firestoreService.saveChatMessage(userId, aiResponse);
+          await _firestoreService.saveChatMessage(effectiveUid, aiResponse);
           setState(() {
             _isTyping = false;
           });
@@ -165,7 +197,22 @@ class _AICoachScreenState extends State<AICoachScreen> {
   Widget build(BuildContext context) {
     final authService = Provider.of<AuthService>(context);
     final isDemo = authService.isDemoMode;
-    final userId = authService.currentProfile?.id ?? '';
+    final effectiveUid = authService.effectiveUserId ?? '';
+    final profile = authService.currentProfile;
+
+    // Clear and reload if active user switched while screen was in memory
+    if (authService.effectiveUserId != _lastEffectiveUserId) {
+      _lastEffectiveUserId = authService.effectiveUserId;
+      _demoMessages.clear();
+      _currentPlan = null;
+      _assessmentHistory.clear();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _loadAthleteContext();
+          _initDemoMessagesIfNeeded();
+        }
+      });
+    }
 
     return Scaffold(
       backgroundColor: AppColors.background,
@@ -175,7 +222,12 @@ class _AICoachScreenState extends State<AICoachScreen> {
           children: [
             Icon(Icons.smart_toy_rounded, color: AppColors.primary, size: 22),
             SizedBox(width: 8),
-            Text('AI Sports Coach'),
+            Flexible(
+              child: Text(
+                'AI Sports Coach',
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
           ],
         ),
       ),
@@ -183,37 +235,77 @@ class _AICoachScreenState extends State<AICoachScreen> {
         child: Column(
           children: [
             // Status Banner
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              color: AppColors.surface,
-              child: Row(
-                children: [
-                  Icon(
-                    GeminiConfig.isConfigured
-                        ? Icons.check_circle_rounded
-                        : Icons.info_outline_rounded,
-                    size: 16,
-                    color: GeminiConfig.isConfigured
-                        ? AppColors.secondary
-                        : AppColors.accentGold,
+            ValueListenableBuilder<AICoachConnectionStatus>(
+              valueListenable: GeminiConfig.connectionStatus,
+              builder: (context, status, _) {
+                final isLive = status == AICoachConnectionStatus.liveProxy;
+                return Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 8,
                   ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      GeminiConfig.statusDescription,
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        color: GeminiConfig.isConfigured
-                            ? AppColors.textSecondary
+                  color: AppColors.surface,
+                  child: Row(
+                    children: [
+                      Icon(
+                        isLive
+                            ? Icons.check_circle_rounded
+                            : Icons.info_outline_rounded,
+                        size: 16,
+                        color: isLive
+                            ? AppColors.secondary
                             : AppColors.accentGold,
                       ),
-                    ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          GeminiConfig.statusDescription,
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: isLive
+                                ? AppColors.textSecondary
+                                : AppColors.accentGold,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                ],
-              ),
+                );
+              },
             ),
+
+            if (profile != null)
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 6,
+                ),
+                color: AppColors.surfaceLight.withValues(alpha: 0.3),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.insights_rounded,
+                      size: 14,
+                      color: AppColors.primary,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Athlete Context: ${_assessmentHistory.length} Assessment(s) • '
+                        '${_currentPlan != null ? "Training Plan Active" : "No Plan Generated"}',
+                        style: const TextStyle(
+                          fontSize: 11,
+                          color: AppColors.textSecondary,
+                        ),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
 
             const Divider(color: AppColors.surfaceLight, height: 1),
 
@@ -222,7 +314,10 @@ class _AICoachScreenState extends State<AICoachScreen> {
               height: 48,
               child: ListView.builder(
                 scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 8,
+                ),
                 itemCount: _suggestedPrompts.length,
                 itemBuilder: (context, index) {
                   final prompt = _suggestedPrompts[index];
@@ -235,7 +330,9 @@ class _AICoachScreenState extends State<AICoachScreen> {
                         prompt,
                         style: TextStyle(
                           fontSize: 12,
-                          color: _isTyping ? AppColors.textMuted : AppColors.primary,
+                          color: _isTyping
+                              ? AppColors.textMuted
+                              : AppColors.primary,
                           fontWeight: FontWeight.w600,
                         ),
                       ),
@@ -253,7 +350,8 @@ class _AICoachScreenState extends State<AICoachScreen> {
               child: isDemo
                   ? _buildMessagesList(_demoMessages)
                   : StreamBuilder<List<ChatMessage>>(
-                      stream: _firestoreService.getChatMessages(userId),
+                      key: ValueKey('ai_chat_stream_$effectiveUid'),
+                      stream: _firestoreService.getChatMessages(effectiveUid),
                       builder: (context, snapshot) {
                         if (snapshot.hasError) {
                           return Center(
@@ -263,9 +361,12 @@ class _AICoachScreenState extends State<AICoachScreen> {
                             ),
                           );
                         }
-                        if (snapshot.connectionState == ConnectionState.waiting &&
+                        if (snapshot.connectionState ==
+                                ConnectionState.waiting &&
                             !snapshot.hasData) {
-                          return const Center(child: CircularProgressIndicator());
+                          return const Center(
+                            child: CircularProgressIndicator(),
+                          );
                         }
 
                         final messages = snapshot.data ?? [];
@@ -276,7 +377,11 @@ class _AICoachScreenState extends State<AICoachScreen> {
                               child: Column(
                                 mainAxisAlignment: MainAxisAlignment.center,
                                 children: [
-                                  const Icon(Icons.forum_outlined, size: 48, color: AppColors.textMuted),
+                                  const Icon(
+                                    Icons.forum_outlined,
+                                    size: 48,
+                                    color: AppColors.textMuted,
+                                  ),
                                   const SizedBox(height: 12),
                                   const Text(
                                     'Start a conversation with AI Coach',
@@ -290,7 +395,10 @@ class _AICoachScreenState extends State<AICoachScreen> {
                                   Text(
                                     'Ask about your speed, agility, endurance, or personalized drill plans.',
                                     textAlign: TextAlign.center,
-                                    style: TextStyle(color: AppColors.textMuted, fontSize: 13),
+                                    style: TextStyle(
+                                      color: AppColors.textMuted,
+                                      fontSize: 13,
+                                    ),
                                   ),
                                 ],
                               ),
@@ -306,11 +414,18 @@ class _AICoachScreenState extends State<AICoachScreen> {
             // Retry Bar for Failed API Requests
             if (_lastFailedPrompt != null)
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 8,
+                ),
                 color: AppColors.danger.withValues(alpha: 0.15),
                 child: Row(
                   children: [
-                    const Icon(Icons.warning_amber_rounded, color: AppColors.danger, size: 18),
+                    const Icon(
+                      Icons.warning_amber_rounded,
+                      color: AppColors.danger,
+                      size: 18,
+                    ),
                     const SizedBox(width: 8),
                     const Expanded(
                       child: Text(
@@ -324,7 +439,13 @@ class _AICoachScreenState extends State<AICoachScreen> {
                         setState(() => _lastFailedPrompt = null);
                         if (failed != null) _sendMessage(failed);
                       },
-                      child: const Text('RETRY', style: TextStyle(fontWeight: FontWeight.bold, color: AppColors.danger)),
+                      child: const Text(
+                        'RETRY',
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          color: AppColors.danger,
+                        ),
+                      ),
                     ),
                   ],
                 ),
@@ -341,7 +462,9 @@ class _AICoachScreenState extends State<AICoachScreen> {
                       height: 14,
                       child: CircularProgressIndicator(
                         strokeWidth: 2,
-                        valueColor: AlwaysStoppedAnimation<Color>(AppColors.primary),
+                        valueColor: AlwaysStoppedAnimation<Color>(
+                          AppColors.primary,
+                        ),
                       ),
                     ),
                     SizedBox(width: 10),
@@ -369,9 +492,14 @@ class _AICoachScreenState extends State<AICoachScreen> {
                       enabled: !_isTyping,
                       style: const TextStyle(color: AppColors.textPrimary),
                       decoration: InputDecoration(
-                        hintText: _isTyping ? 'AI Coach is responding...' : 'Ask AI Coach anything...',
+                        hintText: _isTyping
+                            ? 'AI Coach is responding...'
+                            : 'Ask AI Coach anything...',
                         hintStyle: const TextStyle(color: AppColors.textMuted),
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 12,
+                        ),
                       ),
                       onSubmitted: _isTyping ? null : _sendMessage,
                     ),
@@ -379,11 +507,17 @@ class _AICoachScreenState extends State<AICoachScreen> {
                   const SizedBox(width: 8),
                   IconButton(
                     style: IconButton.styleFrom(
-                      backgroundColor: _isTyping ? AppColors.surfaceLight : AppColors.primary,
-                      foregroundColor: _isTyping ? AppColors.textMuted : Colors.black,
+                      backgroundColor: _isTyping
+                          ? AppColors.surfaceLight
+                          : AppColors.primary,
+                      foregroundColor: _isTyping
+                          ? AppColors.textMuted
+                          : Colors.black,
                     ),
                     icon: const Icon(Icons.send_rounded),
-                    onPressed: _isTyping ? null : () => _sendMessage(_textController.text),
+                    onPressed: _isTyping
+                        ? null
+                        : () => _sendMessage(_textController.text),
                   ),
                 ],
               ),
@@ -414,10 +548,7 @@ class _MessageBubble extends StatelessWidget {
   final ChatMessage message;
   final Function(String) onActionTap;
 
-  const _MessageBubble({
-    required this.message,
-    required this.onActionTap,
-  });
+  const _MessageBubble({required this.message, required this.onActionTap});
 
   @override
   Widget build(BuildContext context) {
@@ -426,7 +557,9 @@ class _MessageBubble extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8.0),
       child: Row(
-        mainAxisAlignment: isUser ? MainAxisAlignment.end : MainAxisAlignment.start,
+        mainAxisAlignment: isUser
+            ? MainAxisAlignment.end
+            : MainAxisAlignment.start,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (!isUser) ...[
@@ -452,15 +585,15 @@ class _MessageBubble extends StatelessWidget {
                 color: isUser
                     ? AppColors.primary
                     : message.isMedicalSafetyWarning
-                        ? AppColors.danger.withValues(alpha: 0.15)
-                        : AppColors.surface,
+                    ? AppColors.danger.withValues(alpha: 0.15)
+                    : AppColors.surface,
                 borderRadius: BorderRadius.circular(16),
                 border: Border.all(
                   color: isUser
                       ? AppColors.primary
                       : message.isMedicalSafetyWarning
-                          ? AppColors.danger
-                          : AppColors.surfaceLight,
+                      ? AppColors.danger
+                      : AppColors.surfaceLight,
                 ),
               ),
               child: Column(
@@ -486,11 +619,18 @@ class _MessageBubble extends StatelessWidget {
                             (act) => InkWell(
                               onTap: () => onActionTap(act),
                               child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 6,
+                                ),
                                 decoration: BoxDecoration(
                                   color: AppColors.surfaceLight,
                                   borderRadius: BorderRadius.circular(20),
-                                  border: Border.all(color: AppColors.primary.withValues(alpha: 0.5)),
+                                  border: Border.all(
+                                    color: AppColors.primary.withValues(
+                                      alpha: 0.5,
+                                    ),
+                                  ),
                                 ),
                                 child: Text(
                                   '💬 $act',
@@ -515,7 +655,11 @@ class _MessageBubble extends StatelessWidget {
             const CircleAvatar(
               radius: 16,
               backgroundColor: AppColors.surfaceLight,
-              child: Icon(Icons.person_rounded, size: 18, color: AppColors.textPrimary),
+              child: Icon(
+                Icons.person_rounded,
+                size: 18,
+                color: AppColors.textPrimary,
+              ),
             ),
           ],
         ],

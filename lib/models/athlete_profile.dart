@@ -84,6 +84,8 @@ class AthleteProfile {
   }
 
   AthleteProfile copyWith({
+    String? id,
+    String? email,
     String? name,
     int? age,
     String? gender,
@@ -92,12 +94,13 @@ class AthleteProfile {
     String? preferredSport,
     String? fitnessLevel,
     String? athleticGoal,
+    DateTime? createdAt,
     double? overallScore,
     Map<String, double>? attributeScores,
   }) {
     return AthleteProfile(
-      id: id,
-      email: email,
+      id: id ?? this.id,
+      email: email ?? this.email,
       name: name ?? this.name,
       age: age ?? this.age,
       gender: gender ?? this.gender,
@@ -106,7 +109,7 @@ class AthleteProfile {
       preferredSport: preferredSport ?? this.preferredSport,
       fitnessLevel: fitnessLevel ?? this.fitnessLevel,
       athleticGoal: athleticGoal ?? this.athleticGoal,
-      createdAt: createdAt,
+      createdAt: createdAt ?? this.createdAt,
       overallScore: overallScore ?? this.overallScore,
       attributeScores: attributeScores ?? Map.from(this.attributeScores),
     );

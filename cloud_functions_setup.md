@@ -1,101 +1,47 @@
-# AthleteIQ — Firebase Cloud Functions Architecture for Secure Gemini API Access
+# AthleteIQ — Secure AI Coach Cloud Function
 
-## 1. Overview & Security Rationale
-To comply with security best practices, secret API keys (such as `GEMINI_API_KEY`) **must never be hardcoded or bundled inside the client-side Flutter application**. Compiled Web, Android, or iOS binaries can be decompiled or inspected via network proxies.
+## Request contract
 
-The recommended architecture routes client requests from AthleteIQ to a secure **Firebase Cloud Function (HTTPS Callable or Proxy Endpoint)**. The Cloud Function securely retrieves `GEMINI_API_KEY` from **Google Secret Manager**, constructs the full athlete context, calls Google's Gemini API, and returns the generated coach response to the client.
+`aiCoachProxy` is an authenticated HTTPS endpoint. The Flutter client sends a Firebase ID token in the `Authorization` header and a JSON body containing only:
 
----
-
-## 2. Server-Side Cloud Function Implementation
-
-Create `functions/index.js` in your Firebase project:
-
-```javascript
-const { onRequest } = require("firebase-functions/v2/https");
-const { defineSecret } = require("firebase-functions/params");
-const { GoogleGenerativeAI } = require("@google/generative-ai");
-
-// Define GEMINI_API_KEY stored in Cloud Secret Manager
-const geminiApiKey = defineSecret("GEMINI_API_KEY");
-
-exports.aiCoachProxy = onRequest(
-  { secrets: [geminiApiKey], cors: true },
-  async (req, res) => {
-    // Only allow POST requests
-    if (req.method !== "POST") {
-      return res.status(405).json({ error: "Method Not Allowed" });
-    }
-
-    try {
-      const { userPrompt, systemPrompt, userId } = req.body;
-
-      if (!userPrompt || !systemPrompt) {
-        return res.status(400).json({ error: "Missing prompt parameters" });
-      }
-
-      const apiKey = geminiApiKey.value();
-      if (!apiKey) {
-        return res.status(500).json({ error: "Gemini API Secret is not configured" });
-      }
-
-      // Initialize Gemini Model
-      const genAI = new GoogleGenerativeAI(apiKey);
-      const model = genAI.getGenerativeModel({
-        model: "gemini-1.5-flash",
-        systemInstruction: systemPrompt,
-      });
-
-      // Generate content
-      const result = await model.generateContent(userPrompt);
-      const response = await result.response;
-      const text = response.text();
-
-      return res.status(200).json({
-        reply: text,
-        timestamp: new Date().toISOString(),
-        userId: userId || "anonymous",
-      });
-    } catch (error) {
-      console.error("Cloud Function Gemini Error:", error);
-      return res.status(500).json({
-        error: "Failed to generate AI Coach response",
-        details: error.message,
-      });
-    }
-  }
-);
+```json
+{
+  "userPrompt": "What should I train today?"
+}
 ```
 
----
+The function rejects requests without a valid bearer token, bodies with unexpected fields, non-string or empty prompts, and prompts longer than 2,000 characters. The verified token UID is the only user identity accepted by the function.
 
-## 3. Deployment Steps
+Do not send `userId`, `systemPrompt`, athlete-profile data, or Gemini API keys from Flutter.
 
-### Step 1: Store Secret in Google Secret Manager
-Run using Firebase CLI:
-```bash
-firebase functions:secrets:set GEMINI_API_KEY
-# When prompted, paste your live Google AI Studio Gemini API Key
+## Trusted server context
+
+After authenticating a request, the function reads only the authenticated athlete's existing Firestore data:
+
+- `users/{uid}` for profile fields
+- `users/{uid}/assessments`, ordered by `timestamp` descending and limited to five
+- `users/{uid}/trainingPlans`, ordered by `generatedDate` descending and limited to one
+
+It constructs coaching instructions on the server. Missing or malformed optional documents are omitted from the context; the function does not invent athlete details.
+
+## Medical-safety safeguard
+
+The function performs a server-side medical-keyword pre-check before reading Firestore or calling Gemini. Matching requests receive a fixed, non-diagnostic response with `safetyNotice: true`.
+
+This is a defense-in-depth safeguard, not a complete medical-safety system. The Flutter medical-safety check and the server-owned coaching constraint remain in place.
+
+## Response behavior
+
+Successful coaching replies return `reply` and `timestamp`. Medical-safety replies also include `safetyNotice: true`. Authentication, validation, context, and upstream failures return generic client-safe messages and never include tokens, API keys, stack traces, or private athlete context.
+
+## Local verification
+
+From the project root:
+
+```powershell
+cd functions
+npm.cmd test
+npm.cmd run lint
 ```
 
-### Step 2: Deploy Cloud Functions
-```bash
-firebase deploy --only functions
-```
-
-### Step 3: Configure AthleteIQ Flutter Client
-Pass the deployed Cloud Function endpoint to AthleteIQ when building or launching:
-```bash
-flutter run -d chrome --dart-define=GEMINI_PROXY_ENDPOINT=https://us-central1-athleteiq-app-b829f.cloudfunctions.net/aiCoachProxy
-```
-Or for web production builds:
-```bash
-flutter build web --dart-define=GEMINI_PROXY_ENDPOINT=https://us-central1-athleteiq-app-b829f.cloudfunctions.net/aiCoachProxy
-```
-
----
-
-## 4. Current Status in Local Environment
-- **Client Architecture**: Built and ready (`AICoachService`, `GeminiConfig`, `AICoachScreen`).
-- **Cloud Function Deployment**: Pending manual Firebase CLI deployment by project owner (requires active GCP billing / Cloud Secret Manager permission).
-- **Fallback Handling**: If `GEMINI_PROXY_ENDPOINT` is unconfigured, AthleteIQ gracefully displays an informative **Setup Mode** banner and uses the contextual rule engine without crashing.
+The Function continues to require a manually configured server-side `GEMINI_API_KEY` secret before deployment. This document does not configure secrets or deploy the Function.

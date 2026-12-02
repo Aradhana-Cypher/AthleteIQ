@@ -1,0 +1,17 @@
+{
+  "name": "athleteiq-firestore-rules-tests",
+  "version": "1.0.0",
+  "description": "Firestore security rules tests for AthleteIQ using the local emulator",
+  "main": "firestore.rules.test.js",
+  "scripts": {
+    "test": "node firestore.rules.test.js"
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^3.0.0",
+    "firebase": "^10.0.0"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "private": true
+}

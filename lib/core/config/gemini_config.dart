@@ -1,5 +1,14 @@
 import 'package:flutter/foundation.dart';
 
+enum AICoachConnectionStatus {
+  setupRequired,
+  connecting,
+  liveProxy,
+  localDemo,
+  localFallback,
+  authenticationRequired,
+}
+
 class GeminiConfig {
   /// Base URL for server-side Cloud Function proxy endpoint (recommended secure architecture).
   /// Example: https://us-central1-athleteiq-app-b829f.cloudfunctions.net/aiCoachProxy
@@ -8,28 +17,40 @@ class GeminiConfig {
     defaultValue: '',
   );
 
-  /// Direct API key for testing environment (only via --dart-define, never hardcoded).
-  static String directApiKey = const String.fromEnvironment(
-    'GEMINI_API_KEY',
-    defaultValue: '',
-  );
+  /// A configured endpoint is not treated as connected until an authenticated
+  /// proxy request has completed successfully.
+  static final ValueNotifier<AICoachConnectionStatus> connectionStatus =
+      ValueNotifier<AICoachConnectionStatus>(
+        AICoachConnectionStatus.setupRequired,
+      );
 
-  /// Model name to use
-  static const String modelName = 'gemini-1.5-flash';
-
-  /// Check whether Gemini API or Cloud Function Proxy is configured
+  /// Check whether the secure server-side Cloud Function proxy is configured.
   static bool get isConfigured {
-    return proxyEndpoint.isNotEmpty || directApiKey.isNotEmpty;
+    return proxyEndpoint.isNotEmpty;
+  }
+
+  static bool get isLiveProxyConnected =>
+      connectionStatus.value == AICoachConnectionStatus.liveProxy;
+
+  static void setConnectionStatus(AICoachConnectionStatus status) {
+    connectionStatus.value = status;
   }
 
   /// Get status description for UI
   static String get statusDescription {
-    if (proxyEndpoint.isNotEmpty) {
-      return 'Connected via Secure Firebase Cloud Function Proxy';
-    } else if (directApiKey.isNotEmpty) {
-      return 'Connected via Direct Gemini API Key';
-    } else {
-      return 'Setup Required: Gemini API Proxy / Secret Key not configured';
+    switch (connectionStatus.value) {
+      case AICoachConnectionStatus.connecting:
+        return 'Connecting to secure AI Coach service…';
+      case AICoachConnectionStatus.liveProxy:
+        return 'Connected via Secure Firebase Cloud Function Proxy';
+      case AICoachConnectionStatus.localDemo:
+        return 'Demo Mode: local contextual coaching';
+      case AICoachConnectionStatus.localFallback:
+        return 'Live AI unavailable: showing local contextual coaching';
+      case AICoachConnectionStatus.authenticationRequired:
+        return 'Sign in again to use live AI: showing local coaching';
+      case AICoachConnectionStatus.setupRequired:
+        return 'Setup Required: Gemini API Proxy / Secret Key not configured';
     }
   }
 
@@ -37,8 +58,9 @@ class GeminiConfig {
   static void logStatus() {
     if (kDebugMode) {
       debugPrint('[GeminiConfig] Status: $statusDescription');
-      debugPrint('[GeminiConfig] Proxy Endpoint Present: ${proxyEndpoint.isNotEmpty}');
-      debugPrint('[GeminiConfig] Direct Key Present: ${directApiKey.isNotEmpty}');
+      debugPrint(
+        '[GeminiConfig] Proxy Endpoint Present: ${proxyEndpoint.isNotEmpty}',
+      );
     }
   }
 }

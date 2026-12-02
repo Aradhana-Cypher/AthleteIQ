@@ -11,12 +11,30 @@ class TrainingGenerator {
     required String athleticGoal,
     required String preferredSport,
   }) {
-    // Identify 2 lowest attributes
-    final entries = attributeScores.entries.toList()
+    // Filter to only verified positive scores (> 0) to avoid treating unassessed
+    // attributes (which default to 0.0) as actual physical weaknesses.
+    final verifiedEntries = attributeScores.entries
+        .where((e) => e.value > 0)
+        .toList()
       ..sort((a, b) => a.value.compareTo(b.value));
 
-    final weakestAttributes = entries.take(2).map((e) => e.key).toList();
-    if (weakestAttributes.isEmpty) {
+    final List<String> weakestAttributes = [];
+    if (verifiedEntries.length >= 2) {
+      // Pick the two lowest verified assessed attributes
+      weakestAttributes.addAll(verifiedEntries.take(2).map((e) => e.key));
+    } else if (verifiedEntries.length == 1) {
+      // One verified attribute: prioritize it, paired with a foundational complementary attribute
+      final singleAttr = verifiedEntries.first.key;
+      weakestAttributes.add(singleAttr);
+      const fallbackOrder = ['Agility', 'Speed', 'Endurance', 'Reaction', 'Balance'];
+      for (final fb in fallbackOrder) {
+        if (!weakestAttributes.contains(fb)) {
+          weakestAttributes.add(fb);
+          break;
+        }
+      }
+    } else {
+      // Zero verified assessments completed yet: default to foundational athletic baseline
       weakestAttributes.addAll(['Agility', 'Speed']);
     }
 

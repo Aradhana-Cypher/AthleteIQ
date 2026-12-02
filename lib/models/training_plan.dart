@@ -54,11 +54,13 @@ class DailyWorkout {
   final String dayName; // Monday, Tuesday, etc.
   final String focusTitle; // e.g. Speed + Agility
   final List<ExerciseItem> exercises;
+  DateTime? completedDate;
 
   DailyWorkout({
     required this.dayName,
     required this.focusTitle,
     required this.exercises,
+    this.completedDate,
   });
 
   bool get isRestDay => exercises.isEmpty;
@@ -67,11 +69,27 @@ class DailyWorkout {
   double get progressPercentage =>
       totalCount == 0 ? 1.0 : completedCount / totalCount;
 
+  DailyWorkout copyWith({
+    String? dayName,
+    String? focusTitle,
+    List<ExerciseItem>? exercises,
+    DateTime? completedDate,
+  }) {
+    return DailyWorkout(
+      dayName: dayName ?? this.dayName,
+      focusTitle: focusTitle ?? this.focusTitle,
+      exercises: exercises ?? this.exercises,
+      completedDate: completedDate ?? this.completedDate,
+    );
+  }
+
   Map<String, dynamic> toMap() {
     return {
       'dayName': dayName,
       'focusTitle': focusTitle,
       'exercises': exercises.map((e) => e.toMap()).toList(),
+      if (completedDate != null)
+        'completedDate': completedDate!.toIso8601String(),
     };
   }
 
@@ -84,6 +102,9 @@ class DailyWorkout {
       dayName: map['dayName'] ?? 'Monday',
       focusTitle: map['focusTitle'] ?? 'General Training',
       exercises: list,
+      completedDate: map['completedDate'] != null
+          ? DateTime.tryParse(map['completedDate'])
+          : null,
     );
   }
 }
@@ -102,6 +123,22 @@ class TrainingPlan {
     required this.primaryFocusAreas,
     required this.weeklySchedule,
   });
+
+  TrainingPlan copyWith({
+    String? id,
+    String? userId,
+    DateTime? generatedDate,
+    List<String>? primaryFocusAreas,
+    List<DailyWorkout>? weeklySchedule,
+  }) {
+    return TrainingPlan(
+      id: id ?? this.id,
+      userId: userId ?? this.userId,
+      generatedDate: generatedDate ?? this.generatedDate,
+      primaryFocusAreas: primaryFocusAreas ?? this.primaryFocusAreas,
+      weeklySchedule: weeklySchedule ?? this.weeklySchedule,
+    );
+  }
 
   double get overallWeeklyCompletion {
     int totalEx = 0;
