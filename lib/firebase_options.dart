@@ -50,7 +50,7 @@ class DefaultFirebaseOptions {
   }
 
   static const FirebaseOptions web = FirebaseOptions(
-    apiKey: 'AIzaSyBADKB1BeGy0BEZ6zJ-yEQCTMYBrfo8Ijg',
+    apiKey: '.......................................',
     appId: '1:290210214000:web:cc923d0f059c40526844b5',
     messagingSenderId: '290210214000',
     projectId: 'athleteiq-app-b829f',
@@ -59,7 +59,7 @@ class DefaultFirebaseOptions {
   );
 
   static const FirebaseOptions android = FirebaseOptions(
-    apiKey: 'AIzaSyCawbKwry1gxN5suZRXdd8C6iWzHFH64GU',
+    apiKey: '.............................................',
     appId: '1:290210214000:android:a9afb29158150da46844b5',
     messagingSenderId: '290210214000',
     projectId: 'athleteiq-app-b829f',
